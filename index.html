@@ -326,6 +326,7 @@ nav button{flex:none}
 }
 @media(min-width:1180px) and (max-width:1399px){.split>form .grid{grid-template-columns:minmax(0,1fr)}}
 
+#dmic-status:empty{display:none}
 </style>
 <script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
 </head>
@@ -1329,16 +1330,77 @@ const DONA_ICON=(()=>{const cx=34,cy=28.5,r=7.6,P=a=>[cx+r*Math.cos(a*Math.PI/18
   <g fill="none" stroke="#e9fff2" stroke-width="1.9" stroke-linecap="round" opacity=".55"><path d="M11 31c2-4 6-4 7-1s3 3 5 0"/><path d="M15 22c3-3 7-2 7 2"/><path d="M22 14c3-2 6 0 6 3"/><path d="M37 10c3-1 6 1 5 5"/><path d="M48 15c3 1 4 4 2 7"/><path d="M53 27c-3 1-3 5 0 6"/><path d="M15 41c2-3 5-3 6 0s4 2 5-1"/><path d="M47 35c-1 3 1 5 3 5"/><path d="M38 42c2-2 5-1 5 1"/></g>
   <g fill="none" stroke="#fff" stroke-width="2.7" stroke-linecap="round">${arcs}</g><g fill="#fff">${heads}</g></svg>`})();
 
-let dona={open:false,msgs:[],busy:false,uid:null},sampleNs,sampleTried=false,donaAbort=null,ttsNs=null,dictNs=null,speakingIdx=-1,dictOn=false;
+let dona={open:false,msgs:[],busy:false,uid:null},sampleNs,sampleTried=false,donaAbort=null,ttsNs=null,dictNs=null,speakingIdx=-1;
 const donaKey=u=>'cf-dona-'+u.id;
 function donaLoad(u){if(dona.uid===u.id)return;const d=ls.get(donaKey(u),null);dona={open:!!d?.open,msgs:d?.msgs||[],busy:false,uid:u.id}}
 function donaSave(u){ls.set(donaKey(u),{open:dona.open,msgs:dona.msgs.slice(-30)})}
 async function getSample(){if(sampleTried)return sampleNs;sampleTried=true;try{sampleNs=window.claude&&claude.use?await claude.use('sample'):null}catch(e){sampleNs=null}
   try{if(window.claude&&claude.use){ttsNs=await claude.use('tts');dictNs=await claude.use('dictation');if(ttsNs)ttsNs.onState(({state})=>{if(state==='idle'){speakingIdx=-1;donaActs()}});
-    if(dictNs){dictNs.onPartial(({text})=>{const t=$('#dq');if(t)t.placeholder=text||'Pode falar…'});dictNs.onFinal(({text})=>{const t=$('#dq');if(t)t.value=(t.value+' '+text).trim()});
-      dictNs.onState(({state})=>{dictOn=state==='listening';const m=$('#dmic');if(m){m.classList.toggle('on',dictOn);m.setAttribute('aria-pressed',String(dictOn))}const t=$('#dq');
-        if(!dictOn&&t){t.placeholder='Escreva sua dúvida aqui…';if(t.value.trim()&&t.dataset.voice==='1'){const v=t.value;t.value='';t.dataset.voice='';donaAsk(v)}}})}}}catch(e){}
+    if(dictNs){
+      dictNs.onPartial(({text})=>{if(micSession?.sdk) micStatus(text || 'Ouvindo…')});
+      dictNs.onFinal(({text})=>{if(micSession?.sdk) appendSpoken(text)});
+      dictNs.onState(({state})=>{if(micSession?.sdk && state==='idle') finishMic(micSession)});
+    }}}catch(e){}
   return sampleNs}
+const speechInput=window.SpeechRecognition || window.webkitSpeechRecognition;
+let micSession=null;
+const micStatus=message=>{const status=$('#dmic-status');if(status)status.textContent=message};
+function appendSpoken(text){
+  const field=$('#dq');
+  if(field && text.trim())field.value=[field.value.trimEnd(),text.trim()].filter(Boolean).join(' ').slice(0,field.maxLength);
+}
+function finishMic(session,message){
+  if(micSession!==session)return;
+  micSession=null;
+  const button=$('#dmic');
+  if(button){button.classList.remove('on');button.setAttribute('aria-pressed','false');button.setAttribute('aria-label','Falar a pergunta')}
+  micStatus(message || ($('#dq')?.value.trim()?'Revise sua pergunta e toque em Enviar.':'Nenhuma fala identificada. Toque no microfone para tentar de novo.'));
+}
+function cancelMic(){
+  const session=micSession;
+  if(!session)return;
+  finishMic(session,' ');micStatus('');
+  try{if(session.sdk)Promise.resolve(dictNs.stop()).catch(()=>{});else session.engine.abort()}catch{}
+}
+function micError(code){
+  if(['not-allowed','service-not-allowed','not_granted','NotAllowedError'].includes(code))return 'Permita o uso do microfone nas configurações do site e tente novamente.';
+  if(code==='audio-capture')return 'Confira se há um microfone conectado e tente novamente.';
+  if(code==='no-speech')return 'Não ouvi sua pergunta. Toque no microfone e fale novamente.';
+  return 'O ditado está indisponível. Tente novamente ou digite sua pergunta.';
+}
+function toggleMic(){
+  if(micSession){
+    const active=micSession;
+    try{if(active.sdk)Promise.resolve(dictNs.stop()).catch(()=>finishMic(active));else active.engine.stop()}catch{finishMic(active)}
+    return;
+  }
+  if(!speechInput && !dictNs){micStatus('Este navegador não oferece ditado. Você pode usar o microfone do teclado ou digitar sua pergunta.');return}
+  if(speakingIdx>=0)donaSpeak(speakingIdx);
+  const session={sdk:!speechInput};micSession=session;
+  const button=$('#dmic');button.classList.add('on');button.setAttribute('aria-pressed','true');button.setAttribute('aria-label','Parar de ouvir');
+  micStatus('Fale sua pergunta. Toque no microfone para parar.');
+  try{
+    if(session.sdk){Promise.resolve(dictNs.start()).catch(e=>finishMic(session,micError(e?.code)));return}
+    const engine=session.engine=new speechInput();
+    engine.lang='pt-BR';engine.continuous=false;engine.interimResults=true;
+    engine.onresult=event=>{
+      if(micSession!==session)return;
+      let partial='';
+      for(let i=event.resultIndex;i<event.results.length;i++){
+        const result=event.results[i];
+        if(result.isFinal)appendSpoken(result[0].transcript);else partial+=result[0].transcript;
+      }
+      if(partial)micStatus(partial);
+    };
+    engine.onerror=e=>finishMic(session,micError(e.error));
+    engine.onend=()=>finishMic(session);
+    engine.start();
+  }catch(e){finishMic(session,micError(e.name))}
+}
+function sendDonaDraft(){
+  const field=$('#dq');if(dona.busy || !field?.value.trim())return;
+  const question=field.value;cancelMic();micStatus('');field.value='';donaAsk(question);
+}
 const hasVoice=()=>!!(ttsNs||window.speechSynthesis);
 
 /* --- dados para a Dona (recortados pelo nível de acesso) --- */
@@ -1611,7 +1673,7 @@ const ANS={
  nao_aparece:({u,sr,fn,mine})=>{const ds=deptsOf(u),dep=curDept(u),done=mine.filter(t=>doneRec(t)).length;
   return `Vamos descobrir por que a tarefa não aparece, ${fn}. Confira nesta ordem:\n1. **Departamento:** você está em **${esc(deptName(dep))}**.${ds.length>1?' No alto da tela, na faixa **Departamento:**, toque no outro departamento: a tarefa pode estar lá.':''}\n2. **Filtro:** veja se o botão **Todas** está selecionado (acima da lista). Com **Pendentes** ou uma categoria, parte das tarefas some.\n3. **Já feita:** ${done?`${done} tarefa${done>1?'s':''} já ${done>1?'estão':'está'} **verde${done>1?'s':''}** (feita${done>1?'s':''})`:'nenhuma está verde ainda'}. Tarefa semanal, mensal ou anual feita fica verde até o próximo período.\n4. **Internet:** veja no alto se está escrito **Firebase conectado**. Sem conexão, a lista pode não atualizar.\n${sr?'5. **Cadastro:** na aba **Tarefas**, veja se ela está **ativa**, no departamento certo e com o executor certo em **Quem executa**.':`5. **Cadastro:** a tarefa pode estar com **outra pessoa**, desativada ou em outro departamento. Isso quem ajusta é o **supervisor** ou o **sênior**.\n\nHoje aparecem **${mine.length} tarefa${mine.length===1?'':'s'}** para você aqui.${FIM}`}`},
  op_restrito:({fn})=>`O **supervisor** e o **sênior** cuidam das tarefas, do cadastro de pessoas, dos relatórios e dos números da equipe, ${fn}.\n\nNa sua tela você faz **duas coisas**:\n1. **Ver** as suas tarefas do dia.\n2. **Marcar** cada uma quando terminar.\n\nVocê também pode trocar de departamento (se tiver mais de um), mudar o tema claro/escuro e falar comigo. Precisa de alguma mudança (uma tarefa nova, trocar a tarefa de pessoa)? É só **falar com o sênior**.${FIM}`,
- dona_recursos:({sr})=>`**Recursos da Dona Formatione:**\n- **🔊 Ouvir**: embaixo de cada resposta. Lê em voz alta. Toque em **⏹ Parar** para parar.${hasVoice()?'':' (Neste aparelho a leitura em voz alta não está disponível.)'}\n- **🤔 Não entendi**: explico de outro jeito, mais simples.\n- **A+** (no alto da janela): deixa a letra maior ou menor.\n- **↺**: começa uma conversa nova.\n- **✕** ou a tecla **Esc**: fecha a janela. Para abrir de novo, toque no botão redondo verde no canto de baixo.\n${dictNs?'- **🎤 Microfone**: toque, fale a pergunta e espere. Eu respondo sozinha.\n':''}- Para enviar a pergunta: toque na setinha **➤** ou aperte **Enter**. Pode escrever do seu jeito, mesmo com erro ou abreviação.${sr?'':FIM}`,
+ dona_recursos:({sr})=>`**Recursos da Dona Formatione:**\n- **🔊 Ouvir**: embaixo de cada resposta. Lê em voz alta. Toque em **⏹ Parar** para parar.${hasVoice()?'':' (Neste aparelho a leitura em voz alta não está disponível.)'}\n- **🤔 Não entendi**: explico de outro jeito, mais simples.\n- **A+** (no alto da janela): deixa a letra maior ou menor.\n- **↺**: começa uma conversa nova.\n- **✕** ou a tecla **Esc**: fecha a janela. Para abrir de novo, toque no botão redondo verde no canto de baixo.\n${(speechInput||dictNs)?'- **🎤 Microfone**: toque, fale sua pergunta, revise o texto e envie.\n':''}- Para enviar a pergunta: toque na setinha **➤** ou aperte **Enter**. Pode escrever do seu jeito, mesmo com erro ou abreviação.${sr?'':FIM}`,
  tema:({fn})=>`Para trocar entre **tema claro** e **tema escuro**, ${fn}: no alto da tela, toque no botão **☾ Escuro** (ou **☀ Claro**, se já estiver escuro). No celular aparece só o símbolo ☾ ou ☀. Na tela de entrada, o botão fica embaixo do formulário. O sistema lembra a sua escolha neste aparelho.`,
  sair:({fn})=>`Para sair, ${fn}: no alto da tela, à direita, toque em **Sair** (o botão com uma setinha; no celular aparece só a setinha). Para entrar de novo, use o seu usuário (ou e-mail) e a senha.\n\n👉 Em celular ou computador que outras pessoas usam, **sempre saia** no fim do turno. Assim ninguém registra tarefa no seu nome.`,
  epi:({sr})=>sr?`**EPI** (Equipamento de Proteção Individual): conferir no início do turno luvas, botina, óculos, protetor auricular e o que mais o risco exigir. Peça para anotarem quem estava sem EPI e a reposição feita. Falta repetida de EPI indica problema de estoque: vale criar uma tarefa semanal de conferência do almoxarifado.`
@@ -1684,8 +1746,8 @@ const mdLite=t=>{const lines=esc(t).replace(/\*\*(.+?)\*\*/g,'<b>$1</b>').split(
 const donaChips=u=>managesOperations(u)?['Resumo de hoje','O que está vencendo?','Analise o processo','Quem precisa de atenção?','Como criar uma tarefa?','Como cadastrar uma pessoa?','Como exportar para o Excel?','Como explicar o sistema para a equipe?']
   :[...(deptsOf(u).length>1?['Como troco de departamento?']:[]),'O que falta eu fazer hoje?','O que está vencendo?','Me explique a próxima tarefa','Como eu marco uma tarefa?','O que eu escrevo na observação?','Marquei errado, e agora?','O que é tarefa crítica?','O que é MTR?','O que é EPI?','Esqueci minha senha'];
 function donaWelcome(u){const fn=first(u.name);return managesOperations(u)?`${greet()}, ${fn}! Eu sou a **Dona Formatione** 🧠♻️\n\nPosso:\n- resumir o dia;\n- analisar o processo com os números do checklist;\n- mostrar quem precisa de atenção;\n- explicar, passo a passo, como configurar tarefas, equipe e relatórios.\n\nToque numa pergunta pronta aqui embaixo ou escreva a sua.`
-  :`${greet()}, ${fn}! Eu sou a **Dona Formatione** 🧠♻️, a sua ajudante aqui no sistema.\n\nEu explico tudo com calma, passo a passo.\n\n**Você pode falar comigo assim:**\n1. Toque numa das **perguntas prontas** aqui embaixo.\n2. Ou **escreva** a sua dúvida do seu jeito e toque na setinha **➤**.${dictNs?'\n3. Ou toque no **microfone 🎤** e fale.':''}\n\n👉 Quer **ouvir** a resposta? Toque em **🔊 Ouvir**.\n👉 Não entendeu? Toque em **Não entendi** que eu explico de outro jeito.`}
-function donaSync(force){const u=cur(),box=$('#dona');if(!u){box.innerHTML='';delete box.dataset.uid;dona.uid=null;return}donaLoad(u);if(box.dataset.uid===u.id&&!force)return;box.dataset.uid=u.id;
+  :`${greet()}, ${fn}! Eu sou a **Dona Formatione** 🧠♻️, a sua ajudante aqui no sistema.\n\nEu explico tudo com calma, passo a passo.\n\n**Você pode falar comigo assim:**\n1. Toque numa das **perguntas prontas** aqui embaixo.\n2. Ou **escreva** a sua dúvida do seu jeito e toque na setinha **➤**.${(speechInput||dictNs)?'\n3. Ou toque no **microfone 🎤** e fale.':''}\n\n👉 Quer **ouvir** a resposta? Toque em **🔊 Ouvir**.\n👉 Não entendeu? Toque em **Não entendi** que eu explico de outro jeito.`}
+function donaSync(force){const u=cur(),box=$('#dona');if(!u){cancelMic();box.innerHTML='';delete box.dataset.uid;dona.uid=null;return}if(dona.uid!==u.id || force)cancelMic();donaLoad(u);if(box.dataset.uid===u.id&&!force)return;box.dataset.uid=u.id;
   const sr=managesOperations(u),ai=sampleNs?'IA conectada':sampleTried?'Modo offline · respostas prontas':'',big=ls.get('cf-dona-big',!sr);
   box.innerHTML=`<button type="button" class="dfab" data-dona="open" aria-label="Abrir a Dona Formatione, ajuda" ${dona.open?'hidden':''}><span class="dav">${DONA_ICON('f')}</span><span class="dlbl">Dúvidas? <b>Fale com a Dona</b></span></button>
   <section class="dpanel${big?' dbig':''}" role="dialog" aria-label="Dona Formatione" ${dona.open?'':'hidden'}>
@@ -1693,8 +1755,8 @@ function donaSync(force){const u=cur(),box=$('#dona');if(!u){box.innerHTML='';de
     <button type="button" class="dx" data-dona="big" title="Letra maior ou menor" aria-label="Letra maior ou menor">A+</button><button type="button" class="dx" data-dona="clear" title="Começar conversa nova" aria-label="Começar conversa nova">↺</button><button type="button" class="dx" data-dona="close" aria-label="Fechar">✕</button></header>
    <div class="dmsgs" id="dmsgs" aria-live="polite"></div>
    <div class="dchips">${donaChips(u).map(c=>`<button type="button" data-ask="${esc(c)}">${esc(c)}</button>`).join('')}</div>
-   <form class="dform" id="dform">${dictNs?`<button type="button" class="dmic" id="dmic" data-dona="mic" aria-label="Falar a pergunta" aria-pressed="false">🎤</button>`:''}<textarea id="dq" rows="1" maxlength="600" placeholder="Escreva sua dúvida aqui…" aria-label="Sua pergunta"></textarea><button class="btn" aria-label="Enviar pergunta">➤</button></form>
-   <p class="dstat" id="dstat">${ai}</p></section>`;
+   <form class="dform" id="dform"><button type="button" class="dmic" id="dmic" data-dona="mic" aria-label="Falar a pergunta" aria-pressed="false" title="Falar a pergunta">🎤</button><textarea id="dq" rows="1" maxlength="600" placeholder="Escreva sua dúvida aqui…" aria-label="Sua pergunta"></textarea><button class="btn" aria-label="Enviar pergunta">➤</button></form>
+   <div class="dstat" id="dmic-status" role="status"></div><p class="dstat" id="dstat">${ai}</p></section>`;
   donaMsgs()}
 function donaActs(){document.querySelectorAll('#dmsgs [data-say]').forEach(b=>{const on=+b.dataset.say===speakingIdx;b.textContent=on?'⏹ Parar':'🔊 Ouvir';b.setAttribute('aria-pressed',String(on))})}
 function donaMsgs(){const el=$('#dmsgs'),u=cur();if(!el||!u)return;const ms=dona.msgs.length?dona.msgs:[{r:'a',t:donaWelcome(u)}],last=ms.length-1;
@@ -1713,13 +1775,13 @@ document.addEventListener('click',e=>{const b=e.target.closest('[data-dona],[dat
   if(b.dataset.ask){donaAsk(b.dataset.ask);return}
   if(b.dataset.say!=null){donaSpeak(+b.dataset.say);return}
   const a=b.dataset.dona;
-  if(a==='mic'){if(!dictNs)return;const t=$('#dq');if(dictOn){dictNs.stop().catch(()=>{});return}t.dataset.voice='1';dictNs.start().catch(err=>{if(err&&err.code==='not_granted'){dictNs=null;b.remove()}});return}
-  if(a==='open'||a==='close'){dona.open=a==='open';donaSave(u);$('.dfab').hidden=dona.open;$('.dpanel').hidden=!dona.open;if(dona.open){donaMsgs();setTimeout(()=>$('#dq')?.focus(),50)}else if(speakingIdx>=0)donaSpeak(speakingIdx)}
+  if(a==='mic'){toggleMic();return}
+  if(a==='open'||a==='close'){dona.open=a==='open';if(!dona.open)cancelMic();donaSave(u);$('.dfab').hidden=dona.open;$('.dpanel').hidden=!dona.open;if(dona.open){void getSample();donaMsgs();setTimeout(()=>$('#dq')?.focus(),50)}else if(speakingIdx>=0)donaSpeak(speakingIdx)}
   else if(a==='big'){const p=$('.dpanel');p.classList.toggle('dbig');ls.set('cf-dona-big',p.classList.contains('dbig'))}
-  else if(a==='clear'){if(donaAbort)donaAbort.abort();if(speakingIdx>=0)donaSpeak(speakingIdx);dona.msgs=[];dona.busy=false;donaSave(u);donaMsgs()}});
-document.addEventListener('keydown',e=>{if(e.target.id==='dq'&&e.key==='Enter'&&!e.shiftKey){e.preventDefault();const v=e.target.value;e.target.value='';donaAsk(v)}
-  if(e.key==='Escape'&&dona.open&&cur()&&$('.dpanel')){dona.open=false;donaSave(cur());$('.dfab').hidden=false;$('.dpanel').hidden=true}});
-document.addEventListener('submit',e=>{if(e.target.id!=='dform')return;e.preventDefault();e.stopImmediatePropagation();const t=$('#dq'),v=t.value;t.value='';donaAsk(v)},true);
+  else if(a==='clear'){cancelMic();if(donaAbort)donaAbort.abort();if(speakingIdx>=0)donaSpeak(speakingIdx);dona.msgs=[];dona.busy=false;donaSave(u);donaMsgs()}});
+document.addEventListener('keydown',e=>{if(e.target.id==='dq'&&e.key==='Enter'&&!e.shiftKey){e.preventDefault();sendDonaDraft()}
+  if(e.key==='Escape'&&dona.open&&cur()&&$('.dpanel')){cancelMic();dona.open=false;donaSave(cur());$('.dfab').hidden=false;$('.dpanel').hidden=true}});
+document.addEventListener('submit',e=>{if(e.target.id!=='dform')return;e.preventDefault();e.stopImmediatePropagation();sendDonaDraft()},true);
 
 /* ---------- Eventos ---------- */
 document.addEventListener('click',async e=>{
