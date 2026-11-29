@@ -302,7 +302,13 @@ nav button{flex:none}
     padding: 12px 0;
     overflow-wrap: anywhere;
   }
-  header .hello b { font-size: 18px; }
+  header .hello b {
+    font-size: clamp(20px, 1.7vw, 26px);
+    font-weight: 800;
+    line-height: 1.2;
+    text-transform: uppercase;
+    color: #8debb2;
+  }
   header .hello > span:last-child { margin: 0; flex-basis: auto; }
   header .dbar, header nav { grid-column: 1 / -1; grid-row: auto; min-width: 0; }
   header nav {
