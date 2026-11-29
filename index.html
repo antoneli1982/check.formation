@@ -1721,7 +1721,7 @@ function donaAnalysis(){const s=donaStats(14),late=s.miss.filter(x=>x.t.cat==='E
 **O que fazer, por ordem de prioridade**\n1. Cobrar as tarefas **críticas** até o meio do turno. Qualquer crítica não feita deve virar uma ocorrência conversada com a equipe.\n2. ${low.length?`Conversar com ${low.map(o=>first(o.u.name)).join(', ')} para entender o motivo (carga de trabalho, horário ou dúvida) e ajustar a distribuição.`:'Manter a distribuição atual das tarefas.'}\n3. Transformar observações repetidas em **ação corretiva**: trocar o equipamento, comprar o material, corrigir o local.\n4. Melhorias no sistema que eu sugiro: **horário-limite** por tarefa, **observação obrigatória** quando houver problema, **foto** como prova e **registro de quem estornou**.`}
 
 /* --- voz --- */
-const donaSpeechRate=1.17;
+const donaSpeechRate=1.5;
 function donaBrowserVoice(voices){
   const brazilian=voices.filter(v=>/^pt[-_]BR$/i.test(v.lang));
   return brazilian.find(v=>/natural|neural|premium|enhanced|aprimorada/i.test(v.name))
